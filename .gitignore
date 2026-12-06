@@ -1,0 +1,37 @@
+# 个人配置与数据（绝不提交）
+boss_autopilot/local_config.py
+boss_autopilot/data/*
+!boss_autopilot/data/.gitkeep
+*.db
+*.sqlite
+*.sqlite3
+*.jsonl
+*.log
+chrome_profile/
+.env
+.env.*
+!.env.example
+
+# 你自己的背景资料（技能模板填好后建议不要提交）
+skills/boss-greeting-resume/references/user-profile.local.md
+skills/boss-greeting-resume/references/project-rules.local.md
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# Node / 网页版
+node_modules/
+.next/
+dist/
+.wrangler/
+.vinext/
+.openai/
+boss_apply_site/public/data/
+
+# 系统文件
+.DS_Store
+Thumbs.db
