@@ -10,6 +10,19 @@
 
 > 截图来自演示模式 `--demo`，公司、岗位和个人信息都是虚构的。
 
+**在线介绍**：[作品集项目页](https://jiangyunjia.pages.dev/projects/boss/)（工具本身只在本机运行，没有在线版）
+
+**30 秒试用**（演示模式：虚构数据，不连浏览器、不发任何消息）：
+
+```bash
+git clone https://github.com/Crystal-102510/job-apply-copilot.git
+cd job-apply-copilot
+python3 -m boss_autopilot.main web --demo --port 8765
+# 浏览器打开 http://127.0.0.1:8765
+```
+
+正式使用（连接自己的浏览器账号）见下文「安装和运行」。
+
 ## 默认只预演（请先读）
 
 - **开源版默认不会真实发送任何消息。** 总开关在 `boss_autopilot/safety.py`：`ENABLE_REAL_SEND = False`。开关关闭时，不管设置里选什么、配置里写什么，所有流程都只做预演：不点「立即沟通」，不发文字，不传图片。
