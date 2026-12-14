@@ -10,12 +10,14 @@ from typing import Any
 from urllib.parse import urlparse
 
 from .analysis_store import AnalysisStore, persist_analysis_jobs
+from .application_board import add_followup, application_records
 from .boss import BossAutopilot
 from .config import load_config, validate_materials
 from .friendly_errors import explain_error
+from .jd import extract_job
 from .materials import portfolio_message
 from .job_catalog import load_job_catalog
-from .rules import generate_greeting
+from .rules import classify_job, generate_greeting
 from .scan import scan_with_keywords
 from .settings import public_settings_payload, save_user_settings
 from .state import StateStore
@@ -108,9 +110,25 @@ def scan_jobs(should_stop=None) -> dict[str, Any]:
                 scan_result = {"jobs": [], "search_urls": [], "keywords": [], "latest_selected": False, "stopped_early": True}
             else:
                 history_items = bot.scan_history_items(100)
+                def publish_detail(raw):
+                    job = extract_job(raw, config)
+                    if not job.get("quality", {}).get("complete_jd"):
+                        return
+                    key = str(job.get("job_id") or "")
+                    if not key:
+                        return
+                    job["canon_id"] = raw.get("canon_id")
+                    job["screening"] = classify_job(job, config)
+                    if state.has(key) or state.has(str(job["canon_id"])):
+                        job["contact_status"] = "sent"
+                        job["screening"]["decision"] = "sent"
+                    with STATE.lock:
+                        STATE.jobs = [item for item in STATE.jobs if str(item.get("job_id")) != key] + [job]
+
                 # 多关键词轮扫 + 两段式扫描 + 旧岗位跳过，都在 scan_with_keywords 里完成
                 scan_result = scan_with_keywords(
-                    bot, config, state, history_items, current_url=current_url, should_stop=should_stop
+                    bot, config, state, history_items, current_url=current_url,
+                    should_stop=should_stop, on_detail=publish_detail
                 )
                 normalized = scan_result["jobs"]
     finally:
@@ -316,7 +334,6 @@ class Handler(BaseHTTPRequestHandler):
         body = json_bytes(payload)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -357,12 +374,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             return self.send_json(public_settings_payload())
         if path == "/api/jobs":
-            jobs = dashboard_payload()["jobs"]
             with STATE.lock:
+                jobs = dashboard_payload()["jobs"]
                 STATE.jobs = jobs
             return self.send_json({"jobs": jobs})
         if path == "/api/materials":
             return self.send_json(materials_payload())
+        if path == "/api/applications":
+            with STATE.lock:
+                return self.send_json({"items": application_records(load_config())})
         if path == "/api/greetings":
             with STATE.lock:
                 return self.send_json(
@@ -382,10 +402,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/run-log":
             with STATE.lock:
                 return self.send_json({"items": STATE.run_log})
-        if path == "/" or path == "/index.html":
-            body = (WEB_DIR / "index.html").read_bytes()
+        assets = {
+            "/": ("dashboard.html", "text/html"),
+            "/index.html": ("dashboard.html", "text/html"),
+            "/classic": ("index.html", "text/html"),
+            "/dashboard.js": ("dashboard.js", "text/javascript"),
+        }
+        if path in assets:
+            filename, content_type = assets[path]
+            body = (WEB_DIR / filename).read_bytes()
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", f"{content_type}; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -394,6 +421,38 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
+        origin = self.headers.get("Origin")
+        if origin and origin != f"http://{self.headers.get('Host')}":
+            return self.send_json({"error": "请在本地控制台操作"}, 403)
+        if path == "/api/connection":
+            try:
+                if os.environ.get("BOSS_AUTOPILOT_DEMO") != "1":
+                    assert_boss_logged_in()
+            except Exception as exc:
+                payload, status = error_response(exc, 400, connected=False)
+                return self.send_json(payload, status)
+            return self.send_json({"connected": True})
+        if path == "/api/applications":
+            try:
+                with STATE.lock:
+                    return self.send_json({"saved": True, "record": add_followup(load_config(), self.read_json())})
+            except ValueError as exc:
+                return self.send_json({"error": str(exc)}, 400)
+        if path == "/api/rematch":
+            with STATE.lock:
+                if STATE.scan_running or STATE.running:
+                    return self.send_json({"error": "请等当前任务结束后再重新匹配"}, 409)
+                config = load_config()
+                jobs = load_job_catalog(config, STATE.jobs or None)
+                for job in jobs:
+                    job["screening"] = classify_job(job, config)
+                    if job.get("contact_status") == "sent":
+                        job["screening"]["decision"] = "sent"
+                persist_analysis_jobs(jobs, config)
+                write_json(config["artifact_paths"]["job_scan"], {"count": len(jobs), "jobs": jobs})
+                STATE.jobs = jobs
+                STATE.greetings_generated = STATE.greetings_approved = False
+                return self.send_json({"count": len(jobs)})
         if path == "/api/scan":
             with STATE.lock:
                 if STATE.scan_running:
@@ -469,6 +528,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(payload, status)
         if path == "/api/apply":
             with STATE.lock:
+                if STATE.scan_running:
+                    return self.send_json({"error": "请等岗位获取结束后再投递"}, 409)
                 if STATE.running:
                     payload, status = error_response("当前已有投递任务在运行", 409)
                     return self.send_json(payload, status)
@@ -491,6 +552,8 @@ class Handler(BaseHTTPRequestHandler):
                 if len(STATE.selected) > batch_limit:
                     payload, status = error_response(f"本批最多投递 {batch_limit} 个岗位，请减少勾选数量", 400)
                     return self.send_json(payload, status)
+                STATE.run_log = []
+                STATE.last_error = ""
                 STATE.running = True
                 STATE.stop_event.clear()
             threading.Thread(target=apply_selected, daemon=True).start()

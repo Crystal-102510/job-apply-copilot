@@ -230,11 +230,11 @@ def classify_job(job: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
         "risks": dedupe(risks),
         "location_decision": location_decision,
     }
-    result.update(score_job_match(job, result))
+    result.update(score_job_match(job, result, (config.get("candidate_profile") or {}).get("evidence", "")))
     return result
 
 
-def score_job_match(job: dict[str, Any], screening: dict[str, Any] | None = None) -> dict[str, Any]:
+def score_job_match(job: dict[str, Any], screening: dict[str, Any] | None = None, evidence: str = "") -> dict[str, Any]:
     """基于已确认的简历/项目证据计算 0-100 匹配分。
 
     这是可解释的排序分，不是面试成功概率。
@@ -247,17 +247,24 @@ def score_job_match(job: dict[str, Any], screening: dict[str, Any] | None = None
     required: list[dict[str, Any]] = []
     matched_evidence: list[str] = []
     capability_gaps: list[str] = []
+    evidence_lines = [line.strip() for line in str(evidence or "").splitlines() if line.strip()]
+    confirmed = set()
     for rule in MATCH_CAPABILITIES:
         if not contains_any(text, list(rule["terms"])):
             continue
         required.append(rule)
-        if rule.get("confirmed"):
+        matching_lines = [line for line in evidence_lines if contains_any(line, list(rule["terms"]))]
+        if matching_lines:
+            matched_evidence.extend(matching_lines)
+            confirmed.add(rule["name"])
+        elif not evidence_lines and rule.get("confirmed"):
             matched_evidence.append(str(rule["evidence"]))
+            confirmed.add(rule["name"])
         else:
-            capability_gaps.append(str(rule["gap"]))
+            capability_gaps.append(str(rule.get("gap") or f"缺少{rule['name']}的资料证据"))
 
     total_weight = sum(int(rule["weight"]) for rule in required)
-    matched_weight = sum(int(rule["weight"]) for rule in required if rule.get("confirmed"))
+    matched_weight = sum(int(rule["weight"]) for rule in required if rule["name"] in confirmed)
     coverage_points = round(45 * matched_weight / total_weight) if total_weight else 0
 
     if any(direction in directions for direction in ["AI产品", "Agent/RAG"]):
@@ -269,7 +276,7 @@ def score_job_match(job: dict[str, Any], screening: dict[str, Any] | None = None
     else:
         direction_points = 6
 
-    matched_names = {str(rule["name"]) for rule in required if rule.get("confirmed")}
+    matched_names = confirmed
     if "Agent / RAG / 知识库" in matched_names or "用户研究与反馈迭代" in matched_names:
         project_points = 20
     elif "AI Coding 与自动化" in matched_names or "内容/用户/产品运营" in matched_names:

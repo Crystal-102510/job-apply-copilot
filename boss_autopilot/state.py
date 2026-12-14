@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import json
+from threading import RLock
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+STATE_FILE_LOCK = RLock()
 
 
 class StateStore:
@@ -13,10 +17,11 @@ class StateStore:
         self.data = self._load()
 
     def _load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"sent_job_keys": [], "records": []}
-        with self.path.open("r", encoding="utf-8") as f:
-            data = json.load(f)
+        with STATE_FILE_LOCK:
+            if not self.path.exists():
+                return {"sent_job_keys": [], "records": []}
+            with self.path.open("r", encoding="utf-8") as f:
+                data = json.load(f)
         data.setdefault("sent_job_keys", [])
         data.setdefault("records", [])
         return data
@@ -57,8 +62,10 @@ class StateStore:
         return parts
 
     def save(self) -> None:
-        with self.path.open("w", encoding="utf-8") as f:
-            json.dump(self.data, f, ensure_ascii=False, indent=2)
+        # The web console reads the ledger while a delivery worker updates it.
+        with STATE_FILE_LOCK:
+            with self.path.open("w", encoding="utf-8") as f:
+                json.dump(self.data, f, ensure_ascii=False, indent=2)
 
     def total_sent(self) -> int:
         return len(self.data.get("sent_job_keys", []))

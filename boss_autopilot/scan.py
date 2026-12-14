@@ -91,6 +91,7 @@ def scan_with_keywords(
     current_url: str = "",
     total_limit: int | None = None,
     should_stop: Callable[[], bool] | None = None,
+    on_detail: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """执行一次完整的多关键词扫描，返回带 novelty 标记的岗位列表。"""
     if should_stop and should_stop():
@@ -157,6 +158,7 @@ def scan_with_keywords(
         skip_detail_ids=skip_detail_ids,
         detail_limit=detail_limit,
         should_stop=should_stop,
+        **({"on_detail": on_detail} if on_detail else {}),
     )
 
     # 扫完回到第一个搜索页，让浏览器停在正常状态

@@ -1284,6 +1284,7 @@ class BossAutopilot:
         skip_detail_ids: set[str] | None = None,
         detail_limit: int | None = None,
         should_stop: Callable[[], bool] | None = None,
+        on_detail: Callable[[dict[str, Any]], None] | None = None,
     ) -> list[dict[str, Any]]:
         """第二段扫描：逐个打开收集到的详情链接读取完整 JD。
 
@@ -1344,6 +1345,9 @@ class BossAutopilot:
                         "scan_error": f"detail_link_failed: {exc}",
                     }
                 )
+            else:
+                if on_detail:
+                    on_detail(detail)
         return jobs
 
     def chat_page_diagnostics(self) -> dict[str, Any]:

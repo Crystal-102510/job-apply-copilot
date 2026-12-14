@@ -186,8 +186,8 @@ def settings_to_config(settings: dict[str, Any]) -> dict[str, Any]:
         "candidate_profile": {
             "identity": profile["identity"],
             "availability": profile["availability"],
+            "evidence": profile["evidence"],
             "portfolio_focus": _list_of_strings(profile["evidence"]),
-        "evidence": str(profile.get("evidence") or "").strip(),
         },
         "greeting_templates": target.get("greeting_templates", []),
     }
